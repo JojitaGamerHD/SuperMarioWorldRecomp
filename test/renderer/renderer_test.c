@@ -22,7 +22,7 @@ extern void SmwRendererGuestHook(CpuState *,uint32_t);
 extern void SmwRendererDrawInfo(CpuState *);
 static void word(unsigned a,unsigned value) { g_ram[a]=value;g_ram[a+1]=value>>8; }
 static void geometry(void) {
-  SmwVideoSettings s={true,true,0,false};
+  SmwVideoSettings s={true,true,0,false,false};
   const int cases[][3]={{800,600,256},{1920,1080,342},{3440,1440,458},{3840,1080,682},{10000,900,2134},{2759,777,682},{600,1000,256}};
   for(unsigned i=0;i<sizeof(cases)/sizeof(*cases);++i) {
     SmwViewport v=SmwCalculateViewport(&s,cases[i][0],cases[i][1],kSnesDisplayAspect_Crt4x3);
@@ -57,7 +57,7 @@ static void geometry(void) {
 }
 static void spawn(void) {
   CpuState cpu={0};cpu.Y=1;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){2134,939,100.0/9};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){2134,939,100.0/9};
   memset(g_ram,0,sizeof(g_ram));g_ram[0x100]=20;g_ram[0x5e]=31;
   /* Standing at x=0 must not return before scanning the extended view. */
   cpu._flag_N=1;SmwRendererGuestHook(&cpu,0x02A826);assert(cpu._flag_N==0);
@@ -104,7 +104,7 @@ static void spawn(void) {
 static void shooter_continuation(void) {
   CpuState cpu={0};cpu.PB=2;cpu.S=0x1f5;cpu.A=0xca;cpu.X=16;cpu.Y=50;
   memset(g_ram,0,sizeof(g_ram));g_ram[0x100]=20;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){308,26,1.6};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){308,26,1.6};
   /* A shooter is a continuation of this sweep, not a nested full-list scan.
    * Its final JMP must eventually return through the existing loader frame. */
   redirected_pc=0;SmwRendererGuestHook(&cpu,0x02A8D8);
@@ -113,7 +113,7 @@ static void shooter_continuation(void) {
   cpu.PB=0x82;redirected_pc=0;SmwRendererGuestHook(&cpu,0x82A8D8);
   assert(redirected_pc==0x82ab78); /* retain the executing ROM mirror */
   for(int mode=0;mode<5;++mode) {
-    g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){308,26,1.6};
+    g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){308,26,1.6};
     g_ram[0x100]=20;g_ram[0x5b]=0;
     if(mode==0)g_smw_video.adaptive_spawns=false;
     if(mode==1)g_smw_video.enabled=false;
@@ -134,7 +134,7 @@ static void state_transfer(SaveLoadInfo *sli,void *data,size_t size) {
 static void spawn_lifecycle(void) {
   CpuState cpu={0};cpu.Y=1;
   memset(g_ram,0,sizeof(g_ram));memset(rom,0,sizeof(rom));
-  g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){1118,431,1118.0/192};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){1118,431,1118.0/192};
   g_ram[0x100]=20;g_ram[0x5e]=31;word(0xce,0x8000);g_ram[0xd0]=2;
   unsigned data=(2<<15)+1;
   rom[data]=0x71;rom[data+1]=0x43;rom[data+2]=1;rom[data+3]=255; /* Koopa at x=832 */
@@ -174,7 +174,7 @@ static void spawn_lifecycle(void) {
 static void ghost_house_capacity(void) {
   CpuState cpu={0};cpu.X=5;
   memset(g_ram,0,sizeof(g_ram));memset(rom,0,sizeof(rom));
-  g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){558,151,558.0/192};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){558,151,558.0/192};
   g_ram[0x100]=20;g_ram[0x5e]=14;g_ram[0x1692]=0x11;g_ram[6]=255;g_ram[5]=0x39;
   for(int i=0;i<6;++i)g_ram[0x14c8+i]=8;
   SmwRendererGuestHook(&cpu,0x02A916);assert(cpu.X==8);
@@ -226,7 +226,7 @@ static uint8_t surface[2134*224*4], native[256*224*4];
 static void objects(void) {
   memset(g_ram,0,sizeof(g_ram));memset(&test_ppu,0,sizeof(test_ppu));
   g_ram[0x100]=20;g_ram[0x5e]=31;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){2134,939,100.0/9};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){2134,939,100.0/9};
   test_ppu.inidisp=15;test_ppu.bgmode=1;test_ppu.screenEnabled[0]=16;
   test_ppu.cgram[129]=31;
   for(int y=0;y<8;++y)test_ppu.vram[y]=0x00ff;
@@ -266,7 +266,7 @@ static void objects(void) {
 static void sprite_parts(void) {
   memset(g_ram,0,sizeof(g_ram));memset(&test_ppu,0,sizeof(test_ppu));
   g_ram[0x100]=20;g_ram[0x5e]=31;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};
   g_smw_viewport=(SmwViewport){2134,939,100.0/9};word(0x1a,4096);
   CpuState cpu={0};cpu._flag_C=1;cpu._flag_N=1;
   const int positions[]={-1000,-955,-954,-939,-52,0,256,1024,1194,1195};
@@ -325,7 +325,7 @@ static void sprite_parts(void) {
 static void completed_draws(void) {
   memset(g_ram,0,sizeof(g_ram));memset(&test_ppu,0,sizeof(test_ppu));
   SmwRendererResetScene();g_ram[0x100]=20;g_ram[0x5e]=31;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};g_smw_viewport=(SmwViewport){2134,939,100.0/9};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};g_smw_viewport=(SmwViewport){2134,939,100.0/9};
   test_ppu.inidisp=15;test_ppu.bgmode=1;test_ppu.screenEnabled[0]=16;
   test_ppu.cgram[129]=31;test_ppu.cgram[161]=0x03e0;
   for(int y=0;y<8;++y)test_ppu.vram[y]=0xff;
@@ -358,7 +358,7 @@ static void completed_draws(void) {
 }
 static void transitions(void) {
   memset(g_ram,0,sizeof(g_ram));memset(&test_ppu,0,sizeof(test_ppu));
-  g_smw_video=(SmwVideoSettings){true,true,0,false};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};
   g_smw_viewport=(SmwViewport){558,151,558.0/192};g_ram[0x5e]=31;
   test_ppu.bgmode=1;test_ppu.screenEnabled[0]=16;
   test_ppu.cgram[0]=31;test_ppu.cgram[129]=0x03e0;
@@ -415,7 +415,7 @@ static void map16(void) {
 static void hud(void) {
   memset(g_ram,0,sizeof(g_ram));memset(&test_ppu,0,sizeof(test_ppu));
   g_ram[0x100]=20;g_ram[0x5e]=31;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};
   test_ppu.inidisp=15;test_ppu.bgmode=1;test_ppu.screenEnabled[0]=4;
   test_ppu.bgXsc[2]=0x20;
   test_ppu.cgram[1]=31;test_ppu.cgram[5]=0x03e0;test_ppu.cgram[9]=0x7c00;
@@ -449,7 +449,7 @@ static void hud(void) {
 static void parallax(void) {
   memset(g_ram,0,sizeof(g_ram));memset(&test_ppu,0,sizeof(test_ppu));
   g_ram[0x100]=20;g_ram[0x5e]=31;
-  g_smw_video=(SmwVideoSettings){true,true,0,false};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};
   test_ppu.inidisp=15;test_ppu.bgmode=1;test_ppu.screenEnabled[0]=2;
   test_ppu.bgXsc[1]=0x20;
   /* Every source pixel identifies its position in a repeating 256px strip.
@@ -583,7 +583,7 @@ static void raster_storage(void) {
   memset(native,0,sizeof(native));
   SmwRendererResetScene();
   g_ram[0x100]=20;g_ram[0x5e]=31;word(0x1a,512);
-  g_smw_video=(SmwVideoSettings){true,true,0,false};
+  g_smw_video=(SmwVideoSettings){true,true,0,false,false};
   g_smw_viewport=(SmwViewport){342,43,16.0/9};
   test_ppu.inidisp=15;test_ppu.bgmode=1;test_ppu.screenEnabled[0]=1;
   test_ppu.bgTileAdr=2;test_ppu.cgram[1]=31;test_ppu.cgram[2]=31<<5;
@@ -681,7 +681,7 @@ static void pipe_relief(void) {
   for (int i=0; i<256*224; ++i) ((uint32_t *)native)[i] = flat;
   for (int wide=0; wide<2; ++wide) {
     int width = wide ? 342 : 256;
-    g_smw_video = (SmwVideoSettings){true,true,0,false};
+    g_smw_video = (SmwVideoSettings){true,true,0,false,false};
     g_smw_viewport = (SmwViewport){width,(width-256)/2,4.0/3.0};
     SmwRendererLatchFrame();
     SmwRendererBeginFrame();
@@ -702,4 +702,67 @@ static void pipe_relief(void) {
     assert(out[44*width+23] == flat);
   }
 }
-int main(void) { geometry();spawn();shooter_continuation();spawn_lifecycle();ghost_house_capacity();objects();sprite_parts();completed_draws();transitions();map16();pipe_variants();hud();parallax();camera_timing();raster_storage();pipe_relief();puts("SMW renderer checks including optional pipe relief: passed");return 0; }
+static void projected_shadows(void) {
+  SmwRendererResetScene();
+  memset(&test_ppu, 0, sizeof(test_ppu));
+  memset(g_ram, 0, sizeof(g_ram));
+  memset(rom, 0, sizeof(rom));
+  g_ram[0x100] = 0x14;
+  g_ram[0x5e] = 1;
+  rom[0x3da9] = 0xc0;
+  rom[0x4001] = 0xc8;
+  memset(g_ram+0xc800, 0x25, 432);
+  word(0xfbe+2*0x25, 0x8000);
+  word(0xfbe+2*0x100, 0x8008);
+  for (int x=0; x<16; ++x) {
+    if (x==7) continue; /* gap below the second player position */
+    g_ram[0xc800+8*16+x] = 0;
+    g_ram[0x1c800+8*16+x] = 1;
+  }
+  test_ppu.inidisp = 15;
+  test_ppu.bgmode = 9;
+  test_ppu.screenEnabled[0] = 1|4|16;
+  test_ppu.bgXsc[0] = 0x40;
+  test_ppu.bgXsc[2] = 0x48;
+  test_ppu.cgram[0] = test_ppu.cgram[129] = 16*0x421;
+  test_ppu.cgram[1] = 31<<5;
+  for (int i=0; i<8; ++i) test_ppu.vram[16+i] = 0xff;
+  /* High-priority BG3 with the sky colour in the projected silhouette. */
+  test_ppu.bgTileAdr = 1 << 8;
+  test_ppu.cgram[5] = 16*0x421;
+  for (int i=0; i<8; ++i) test_ppu.vram[0x1008+i] = 0xff;
+  test_ppu.vram[0x4800+12*32+8] = 0x2401;
+  for (int i=0; i<128; ++i) test_ppu.oam[2*i] = 0xf000;
+  test_ppu.oam[0] = (108<<8)|65;
+  test_ppu.oam[1] = 0x3001;
+  for (int ty=11; ty<15; ++ty) test_ppu.vram[0x4000+ty*32+7] = 1;
+  for (int ty=16; ty<18; ++ty)
+    for (int tx=0; tx<32; ++tx) test_ppu.vram[0x4000+ty*32+tx] = 1;
+  const uint32_t sky = 0x848484, grass = 0x00ff00;
+  for (int y=0; y<224; ++y) for (int x=0; x<256; ++x) {
+    bool fg = (x>=56 && x<64 && y>=87 && y<119) || (y>=127 && y<143);
+    ((uint32_t *)native)[y*256+x] = fg ? grass : sky;
+  }
+  for (int wide=0; wide<2; ++wide) for (int gap=0; gap<2; ++gap) {
+    int width = wide ? 342 : 256;
+    word(0x94, gap ? 108 : 80);
+    word(0x96, 50);
+    g_smw_video = (SmwVideoSettings){true,true,0,false,true};
+    g_smw_viewport = (SmwViewport){width,(width-256)/2,4.0/3.0};
+    SmwRendererLatchFrame(); SmwRendererBeginFrame();
+    for (int y=1; y<=224; ++y) SmwRendererCaptureLine(&test_ppu,y);
+    SmwRendererDraw(surface,width*4,native);
+    const uint32_t *out = (const uint32_t *)surface;
+    assert(out[105*width+67] < sky); /* wall shadow on sky */
+    assert(out[105*width+57] == grass); /* wall itself */
+    assert(out[98*width+67] == sky); /* HUD */
+    assert(out[110*width+67] == sky); /* sprite */
+    assert(out[130*width+95] == (gap ? grass : 0x004100));
+    assert(out[130*width+122] == grass); /* no player shadow over a hole */
+    g_smw_video.shadows = false;
+    SmwRendererDraw(surface,width*4,native);
+    assert(out[105*width+67] == sky && out[130*width+95] == grass);
+    if (!wide) assert(!memcmp(surface,native,256*224*4));
+  }
+}
+int main(void) { geometry();spawn();shooter_continuation();spawn_lifecycle();ghost_house_capacity();objects();sprite_parts();completed_draws();transitions();map16();pipe_variants();hud();parallax();camera_timing();raster_storage();pipe_relief();projected_shadows();puts("SMW renderer checks including pipe relief and projected shadows: passed");return 0; }
