@@ -277,7 +277,8 @@ SmwRasterStats SmwRendererGetRasterStats(void) {
       vram_snapshots.compared_bytes, vram_snapshots.count};
 }
 
-bool SmwRendererMapTile(const uint8_t *ram, unsigned layer, int x, int y, uint16_t *tile) {
+static bool map_tile(const uint8_t *ram, unsigned layer, int x, int y,
+                     uint16_t *tile, unsigned *block_id) {
   unsigned mode = ram[0x1925];
   if (layer > 1 || mode >= 32 || x < 0 || y < 0) return false;
   bool vertical = (ram[0x5b] & (1u << layer)) != 0;
@@ -309,7 +310,11 @@ bool SmwRendererMapTile(const uint8_t *ram, unsigned layer, int x, int y, uint16
   address += (x & 8 ? 4 : 0) + (y & 8 ? 2 : 0);
   if (address < 0x8000 || address > 0xfffe) return false;
   *tile = (uint16_t)rom16(ram[0x1931] >= 0x10 ? 5 : 13, address);
+  if (block_id) *block_id = block;
   return true;
+}
+bool SmwRendererMapTile(const uint8_t *ram, unsigned layer, int x, int y, uint16_t *tile) {
+  return map_tile(ram, layer, x, y, tile, NULL);
 }
 static unsigned tile_pixel(const uint16_t *vram, unsigned address, int x, int y, int bpp) {
   unsigned a = (address + y) & 0x7fff;
@@ -334,7 +339,7 @@ static unsigned pixel_colour(const uint16_t *palette,uint16_t pixel,int x) {
   return palette[pixel&255];
 }
 static uint32_t colour(const Ppu *p, const uint16_t *palette, const uint8_t *brightness, uint16_t main,
-                       uint16_t sub, bool inside, int x) {
+                       uint16_t sub, bool inside, int x, int light) {
   unsigned rgb = pixel_colour(palette,main,x), layer = (main >> 8) & 15;
   bool clipped = window_condition(p->cgwsel >> 6, inside);
   bool math = !window_condition((p->cgwsel >> 4) & 3, inside) &&
@@ -348,6 +353,10 @@ static uint32_t colour(const Ppu *p, const uint16_t *palette, const uint8_t *bri
   uint32_t result = 0;
   for (int component = 0; component < 3; ++component) {
     int c = clipped ? 0 : (rgb >> (component * 5)) & 31;
+    if (light) {
+      c = (c * (32 + light) + 16) >> 5;
+      if (c > 31) c = 31;
+    }
     if (math) {
       int second = (other >> (component * 5)) & 31;
       c += p->cgadsub & 128 ? -second : second;
@@ -378,6 +387,14 @@ static bool window(const Ppu *p, int layer, int x) {
     case 2: return a != b; default: return a == b;
   }
 }
+static uint16_t tilemap_entry(const Ppu *p, const RasterLine *l, unsigned layer,
+                              unsigned tx, unsigned ty) {
+  unsigned sc = p->bgXsc[layer];
+  unsigned addr = (sc & 0xfc)*256 + (tx&31) + (ty&31)*32;
+  if ((sc&1) && (tx&32)) addr += 1024;
+  if ((sc&2) && (ty&32)) addr += sc&1 ? 2048 : 1024;
+  return l->vram[addr&0x7fff];
+}
 static uint16_t background(const Ppu *p, const RasterLine *l, unsigned layer, int x, int y) {
   static const unsigned low[] = {8,7,1}, high[] = {12,11,3};
   /* Preserve the native groups: lives/bonus at left, reserve box centered,
@@ -407,11 +424,7 @@ static uint16_t background(const Ppu *p, const RasterLine *l, unsigned layer, in
   }
   int px = (x + p->hScroll[layer]) & 1023;
   int py = (y + p->vScroll[layer]) & 1023;
-  unsigned sc = p->bgXsc[layer], tx = (unsigned)px>>tile_shift, ty = (unsigned)py>>tile_shift;
-  unsigned addr = (sc & 0xfc)*256 + (tx&31) + (ty&31)*32;
-  if ((sc&1) && (tx&32)) addr += 1024;
-  if ((sc&2) && (ty&32)) addr += sc&1 ? 2048 : 1024;
-  uint16_t tile = l->vram[addr&0x7fff];
+  uint16_t tile = tilemap_entry(p, l, layer, (unsigned)px >> tile_shift, (unsigned)py >> tile_shift);
   if ((x < 0 || x >= 256) && world_layer(layer) && size == 8) {
     int camx = read16(frame_ram,0x1a+layer*4), camy = read16(frame_ram,0x1c+layer*4);
     int dx = ((p->hScroll[layer]-camx+512)&1023)-512;
@@ -495,10 +508,10 @@ static void sprites(const Ppu *p, const RasterLine *l, int y) {
   if(g_ppu->extraObjectCount)PpuComposeExtraObjects(g_ppu->extraObjects,g_ppu->extraObjectCount,
       y,-native_x,(size_t)g_smw_viewport.width,0,objects,object_colors,object_order);
 }
-static uint32_t compose(const Ppu *p, const RasterLine *l, const uint8_t *brightness,
-                        const uint16_t *bg, uint16_t object, int x) {
-  uint16_t screens[2]={0x500,0x500};
+static void visible_pixels(const Ppu *p, const uint16_t *bg, uint16_t object, int x,
+                           uint16_t screens[2]) {
   for(int sub=0;sub<2;++sub) {
+    screens[sub] = 0x500;
     for(int layer=0;layer<3;++layer) {
       if(!(p->screenEnabled[sub]&(1u<<layer))) continue;
       if((p->screenWindowed[sub]&(1u<<layer)) && window(p,layer,x)) continue;
@@ -508,7 +521,72 @@ static uint32_t compose(const Ppu *p, const RasterLine *l, const uint8_t *bright
        (!(p->screenWindowed[sub]&16) || !window(p,4,x)) &&
        object>screens[sub]) screens[sub]=object;
   }
-  return colour(p,l->palette,brightness,screens[0],screens[1],window(p,5,x),x+native_x);
+}
+static uint32_t compose(const Ppu *p, const RasterLine *l, const uint8_t *brightness,
+                        const uint16_t *bg, uint16_t object, int x) {
+  uint16_t screens[2];
+  visible_pixels(p, bg, object, x, screens);
+  return colour(p,l->palette,brightness,screens[0],screens[1],window(p,5,x),x+native_x,0);
+}
+
+/* A cylinder spans two Map16 blocks. Anchor its profile to the block halves
+ * so adjacent pipes and odd tile placements keep their own highlight. */
+static void shade_pipes(const Ppu *p, const RasterLine *l, const uint8_t *brightness,
+                        uint32_t *dst, int width, int y, int shift) {
+  static const int8_t profile[32] = {
+    -6,-4,-2,0, 2,4,6,7, 7,7,6,5, 4,3,2,1,
+     0,0,-1,-2, -3,-4,-5,-6, -7,-8,-9,-10, -11,-11,-12,-12
+  };
+  if (!(p->screenEnabled[0] & 1) || PPU_bigTiles(p, 0) ||
+      (p->mosaic & 1 && p->mosaic >> 4) || frame_ram[0x1931] >= 0x10) return;
+  int camera_x = read16(frame_ram, 0x1a), camera_y = read16(frame_ram, 0x1c);
+  int origin = camera_x + (((p->hScroll[0] - camera_x + 512) & 1023) - 512) - native_x;
+  int wy = camera_y + (((p->vScroll[0] - camera_y + 512) & 1023) - 512) + y + 1;
+  bool need_objects = width == 256; /* Wide rows already built their object list. */
+  for (int sx = 0; sx < width;) {
+    int x = sx - native_x, wx = origin + sx;
+    int span = 8 - ((unsigned)wx & 7);
+    if (span > width - sx) span = width - sx;
+    if (x < 0 && span > -x) span = -x;
+    if (x >= 0 && x < 256 && span > 256-x) span = 256-x;
+    int first = sx;
+    sx += span;
+    unsigned block;
+    uint16_t tile;
+    if (!map_tile(frame_ram, 0, wx, wy, &tile, &block) || block < 0x133 || block > 0x13a) continue;
+    /* Within the native view, only light graphics actually uploaded for this
+     * quadrant. Streaming, animations and transitions may temporarily differ. */
+    if (x >= 0 && x < 256 && tile != tilemap_entry(p, l, 0,
+        ((unsigned)wx & 1023) >> 3, ((unsigned)wy & 1023) >> 3)) continue;
+    if (need_objects) {
+      sprites(p, l, y);
+      need_objects = false;
+    }
+    int column = ((block - 0x133) & 1) * 16 + (wx & 15);
+    int rim = 0;
+    if (block != 0x135 && block != 0x136) {
+      if ((wy & 15) == 1) rim = 3;
+      if ((wy & 15) >= 14) rim = -3;
+    }
+    for (int i = 0; i < span; ++i) {
+      int light = profile[column+i] + rim;
+      if (!light) continue;
+      int px = x+i;
+      uint16_t bg[3], screens[2];
+      bg[0] = background(p, l, 0, px, y+1);
+      if (!bg[0]) continue;
+      bg[1] = background(p, l, 1, px+shift, y+1);
+      bg[2] = background(p, l, 2, px, y+1);
+      visible_pixels(p, bg, objects[first+i], px, screens);
+      if (screens[0] != bg[0]) continue;
+      bool inside = window(p, 5, px);
+      uint32_t original = dst[first+i];
+      if (width == 256 && (original & 0xffffff) != colour(p, l->palette, brightness,
+          screens[0], screens[1], inside, first+i, 0)) continue;
+      dst[first+i] = (original & 0xff000000) | colour(p, l->palette, brightness,
+          screens[0], screens[1], inside, first+i, light);
+    }
+  }
 }
 void SmwRendererDraw(uint8_t *pixels,size_t pitch,const uint8_t *stock) {
   int width=g_smw_viewport.width;
@@ -521,14 +599,19 @@ void SmwRendererDraw(uint8_t *pixels,size_t pitch,const uint8_t *stock) {
     uint32_t *dst=(uint32_t *)(pixels+y*pitch);
     const RasterLine *l=&lines[y];
     memcpy(&raster,l->regs,sizeof(l->regs));
-    if(width==256 || !level || capture_failed || captured!=224 || (raster.bgmode&7)!=1) {
+    bool fallback = !level || capture_failed || captured!=224 || (raster.bgmode&7)!=1;
+    if(width==256 || fallback) {
       memset(dst,0,width*4);
       memcpy(dst+native_x,stock+y*256*4,256*4);
-      continue;
+      if (fallback || !g_smw_video.pipe_relief || (raster.inidisp & 128)) continue;
     }
     if(raster.inidisp&128) { memset(dst,0,width*4); continue; }
     uint8_t brightness[32];
     for(int i=0;i<32;++i) brightness[i]=((i<<3)|(i>>2))*(raster.inidisp&15)/15;
+    if (width == 256) {
+      shade_pipes(&raster, l, brightness, dst, width, y, shift);
+      continue;
+    }
     sprites(&raster,l,y);
     for(int sx=0;sx<width;++sx) {
       int x=sx-native_x;
@@ -544,6 +627,7 @@ void SmwRendererDraw(uint8_t *pixels,size_t pitch,const uint8_t *stock) {
         native_control[y*256+x]=shift?compose(&raster,l,brightness,bg,objects[sx],x):dst[sx];
       }
     }
+    if (g_smw_video.pipe_relief) shade_pipes(&raster, l, brightness, dst, width, y, shift);
   }
 }
 

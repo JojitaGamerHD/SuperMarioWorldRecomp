@@ -1,7 +1,7 @@
 #include "smw_renderer.h"
 #include <math.h>
 
-SmwVideoSettings g_smw_video = {false, true, 0};
+SmwVideoSettings g_smw_video = {false, true, 0, false};
 SmwViewport g_smw_viewport = {256, 0, 4.0 / 3.0};
 
 int SmwViewOffset(SmwViewport view, int camera, int level_width) {

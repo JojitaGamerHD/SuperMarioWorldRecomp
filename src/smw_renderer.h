@@ -12,6 +12,7 @@ typedef struct SmwVideoSettings {
   bool enabled, adaptive_spawns;
   /* 0 = Fit to screen; otherwise the desired display aspect. */
   double aspect;
+  bool pipe_relief;
 } SmwVideoSettings;
 extern SmwVideoSettings g_smw_video;
 extern SmwViewport g_smw_viewport;
