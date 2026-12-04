@@ -77,6 +77,23 @@ label = "Screen-based"
 value = "original"
 label = "Original 4:3"
 
+[[option]]
+feature = "widescreen"
+id = "pipe_relief"
+label = "Pipe relief / Relieve"
+description = "Side lighting and a raised rim on vertical level pipes, including in 4:3."
+group = "Display"
+type = "choice"
+default = "off"
+
+[[option.choice]]
+value = "off"
+label = "Off"
+
+[[option.choice]]
+value = "on"
+label = "On"
+
 [[plugin]]
 feature = "widescreen"
 id = "super-mario-world.widescreen"
