@@ -94,6 +94,23 @@ label = "Off"
 value = "on"
 label = "On"
 
+[[option]]
+feature = "widescreen"
+id = "shadows"
+label = "Shadows / Sombras"
+description = "Terrain casts a shadow on the scenery. Mario casts a ground shadow on flat solid tiles."
+group = "Display"
+type = "choice"
+default = "on"
+
+[[option.choice]]
+value = "off"
+label = "Off"
+
+[[option.choice]]
+value = "on"
+label = "On"
+
 [[plugin]]
 feature = "widescreen"
 id = "super-mario-world.widescreen"
