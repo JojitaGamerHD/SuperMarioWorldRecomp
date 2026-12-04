@@ -522,12 +522,61 @@ static void visible_pixels(const Ppu *p, const uint16_t *bg, uint16_t object, in
        object>screens[sub]) screens[sub]=object;
   }
 }
-static uint32_t compose(const Ppu *p, const RasterLine *l, const uint8_t *brightness,
-                        const uint16_t *bg, uint16_t object, int x) {
-  uint16_t screens[2];
-  visible_pixels(p, bg, object, x, screens);
-  return colour(p,l->palette,brightness,screens[0],screens[1],window(p,5,x),x+native_x,0);
+/* Flat Map16 surfaces can receive a contact shadow. Stop the search at water
+ * or an unsupported surface (e.g. a slope) instead of shining through it. */
+static int shadow_surface(int x, int y) {
+  unsigned b;
+  uint16_t tile;
+  if (!map_tile(frame_ram, 0, x, y, &tile, &b)) return -1;
+  unsigned tileset = frame_ram[0x1931];
+  if (b <= 5 || b >= 0x16e || (b >= 0x159 && b <= 0x15b &&
+      (tileset == 3 || tileset == 5 || tileset == 13 || tileset == 14))) return -1;
+  if (b == 0x132 && frame_ram[0x14ad]) return 0;
+  if (b == 0x12f && frame_ram[0x14ae]) return 0;
+  return b >= 0x100 || (b == 0x2b && frame_ram[0x14ad]) || (b >= 0xec && b < 0xfc);
 }
+
+typedef struct GroundShadow { int x, y, radius; } GroundShadow;
+static GroundShadow player_shadow(void) {
+  GroundShadow shadow = {0};
+  if (frame_ram[0x71] || frame_ram[0x75] || frame_ram[0x78] || frame_ram[0x13f9])
+    return shadow;
+  int x = (int16_t)read16(frame_ram, 0x94) + 8;
+  int feet = (int16_t)read16(frame_ram, 0x96) + (frame_ram[0x187a] ? 48 : 32);
+  for (int top = (feet + 12) & ~15; top <= feet + 112; top += 16) {
+    if (top < 0) continue;
+    int surface = shadow_surface(x, top);
+    if (surface < 0) break;
+    if (surface) {
+      int height = top > feet ? top - feet : 0;
+      shadow = (GroundShadow){x + 4 + height / 12, top + 3, 14 - height / 16};
+      break;
+    }
+  }
+  return shadow;
+}
+
+static int contact_opacity(GroundShadow shadow, int x, int y) {
+  if (!shadow.radius) return 0;
+  int dx = x - shadow.x, dy = y - shadow.y;
+  if (abs(dx) >= shadow.radius || abs(dy) > 3) return 0;
+  int rr = shadow.radius * shadow.radius;
+  int distance = (dx * dx * 16) / rr + dy * dy;
+  if (distance >= 16 || shadow_surface(x, y) != 1) return 0;
+  return distance < 7 ? 190 : (distance < 12 ? 150 : 90);
+}
+
+static uint32_t darken(uint32_t rgb, unsigned opacity) {
+  unsigned keep = 256 - opacity;
+  return (rgb & 0xff000000) | ((((rgb & 0xff00ff) * keep) >> 8) & 0xff00ff) |
+         ((((rgb & 0xff00) * keep) >> 8) & 0xff00);
+}
+
+/* Two offset samples of the foreground silhouette make a one-pixel penumbra.
+ * A ring only needs the last seven scanlines, even at the widest aspect. */
+enum { SHADOW_ROWS = 7 };
+static uint8_t terrain_mask[SHADOW_ROWS][SMW_RENDER_MAX_WIDTH];
+static uint8_t shadow_opacity[SMW_RENDER_MAX_WIDTH];
 
 /* A cylinder spans two Map16 blocks. Anchor its profile to the block halves
  * so adjacent pipes and odd tile placements keep their own highlight. */
@@ -594,40 +643,83 @@ void SmwRendererDraw(uint8_t *pixels,size_t pitch,const uint8_t *stock) {
   const char *directory=getenv("SMW_RENDER_DIAGNOSTICS");
   bool control=directory && *directory;
   int shift=background_shift();
+  bool shadows = g_smw_video.shadows && level && !capture_failed && captured == 224;
+  GroundShadow player = shadows ? player_shadow() : (GroundShadow){0};
+  int first_shadow_row = 0;
   if(control) memcpy(native_control,stock,sizeof(native_control));
   for(int y=0;y<224;++y) {
     uint32_t *dst=(uint32_t *)(pixels+y*pitch);
     const RasterLine *l=&lines[y];
     memcpy(&raster,l->regs,sizeof(l->regs));
     bool fallback = !level || capture_failed || captured!=224 || (raster.bgmode&7)!=1;
+    bool cast = shadows && !fallback && y >= 32 && !(raster.inidisp & 128)
+                && !(raster.mosaic >> 4 && (raster.mosaic & 3));
+    if (!cast) first_shadow_row = y + 1;
     if(width==256 || fallback) {
       memset(dst,0,width*4);
       memcpy(dst+native_x,stock+y*256*4,256*4);
-      if (fallback || !g_smw_video.pipe_relief || (raster.inidisp & 128)) continue;
+      if (fallback || (!g_smw_video.pipe_relief && !cast) || (raster.inidisp & 128)) continue;
     }
     if(raster.inidisp&128) { memset(dst,0,width*4); continue; }
     uint8_t brightness[32];
     for(int i=0;i<32;++i) brightness[i]=((i<<3)|(i>>2))*(raster.inidisp&15)/15;
-    if (width == 256) {
+    if (width == 256 && !cast) {
       shade_pipes(&raster, l, brightness, dst, width, y, shift);
       continue;
     }
     sprites(&raster,l,y);
+    int camx = read16(frame_ram,0x1a), camy = read16(frame_ram,0x1c);
+    int world_x = camx + (((raster.hScroll[0]-camx+512)&1023)-512) - native_x;
+    int world_y = camy + (((raster.vScroll[0]-camy+512)&1023)-512) + y+1;
+    uint8_t *mask = terrain_mask[y % SHADOW_ROWS];
+    bool layer2_terrain = world_layer(1);
     for(int sx=0;sx<width;++sx) {
       int x=sx-native_x;
-      uint16_t bg[3];
+      uint16_t bg[3], screens[2];
       for(int layer=0;layer<3;++layer)
         bg[layer]=background(&raster,l,layer,x+(layer==1?shift:0),y+1);
-      dst[sx]=compose(&raster,l,brightness,bg,objects[sx],x);
-      if(control && x>=0 && x<256) {
+      visible_pixels(&raster,bg,objects[sx],x,screens);
+      bool inside = window(&raster,5,x);
+      uint32_t original = width == 256 ? dst[sx] :
+          colour(&raster,l->palette,brightness,screens[0],screens[1],inside,sx,0);
+      dst[sx] = original;
+      if (cast) {
+        unsigned layer = (screens[0] >> 8) & 15;
+        mask[sx] = (bg[0] && (raster.screenEnabled[0]&1) &&
+            (!(raster.screenWindowed[0]&1) || !window(&raster,0,x))) ||
+            (layer2_terrain && bg[1] && (raster.screenEnabled[0]&2) &&
+            (!(raster.screenWindowed[0]&2) || !window(&raster,1,x)));
+        int opacity = 0;
+        if ((layer == 5 || (layer == 1 && !layer2_terrain)) && y-first_shadow_row >= 6) {
+          bool near_edge = sx >= 7 && terrain_mask[(y-5)%SHADOW_ROWS][sx-7];
+          bool far_edge = sx >= 9 && terrain_mask[(y-6)%SHADOW_ROWS][sx-9];
+          opacity = 78 * (near_edge + far_edge);
+        } else if (layer == 0) {
+          opacity = contact_opacity(player, world_x+sx, world_y);
+        }
+        /* The stock 4:3 path may include overlays supplied by another mod. */
+        if (opacity && width == 256 && (original & 0xffffff) !=
+            colour(&raster,l->palette,brightness,screens[0],screens[1],inside,sx,0))
+          opacity = 0;
+        shadow_opacity[sx] = (uint8_t)opacity;
+      }
+      if(control && width!=256 && x>=0 && x<256) {
         /* Compare the original projection to the native PPU as well. This
          * checks every native-area pixel without excusing a sky rectangle
          * that could also contain broken foreground, sprites or color math. */
-        if(shift) bg[1]=background(&raster,l,1,x,y+1);
-        native_control[y*256+x]=shift?compose(&raster,l,brightness,bg,objects[sx],x):dst[sx];
+        if(shift) {
+          bg[1]=background(&raster,l,1,x,y+1);
+          visible_pixels(&raster,bg,objects[sx],x,screens);
+        }
+        native_control[y*256+x]=shift?colour(&raster,l->palette,brightness,
+            screens[0],screens[1],inside,sx,0):original;
       }
     }
     if (g_smw_video.pipe_relief) shade_pipes(&raster, l, brightness, dst, width, y, shift);
+    if (cast) {
+      for (int sx=0; sx<width; ++sx)
+        if (shadow_opacity[sx]) dst[sx] = darken(dst[sx], shadow_opacity[sx]);
+    }
   }
 }
 
