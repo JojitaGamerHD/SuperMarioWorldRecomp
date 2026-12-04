@@ -6,10 +6,10 @@
 
 #define PACKAGE "super-mario-world.enhancement.widescreen"
 static void smw_renderer_reset(void) {
-  g_smw_video = (SmwVideoSettings){false, true, 0};
+  g_smw_video = (SmwVideoSettings){false, true, 0, false};
 }
 static void smw_renderer_activate(void) {
-  g_smw_video = (SmwVideoSettings){true, true, 0};
+  g_smw_video = (SmwVideoSettings){true, true, 0, false};
   const RecompLauncherCModProvider *p = snes_mod_runtime_launcher_provider_c();
   if (!p || !p->feature_option_get) return;
   RecompLauncherCModOption option;
@@ -21,6 +21,8 @@ static void smw_renderer_activate(void) {
       g_smw_video.aspect=sscanf(option.value,"%d_%d",&n,&d)==2 && n>0 && d>0 ? (double)n/d : 0;
     } else if (!strcmp(option.id,"spawn")) {
       g_smw_video.adaptive_spawns=strcmp(option.value,"original")!=0;
+    } else if (!strcmp(option.id,"pipe_relief")) {
+      g_smw_video.pipe_relief = !strcmp(option.value, "on");
     }
   }
 }
